@@ -22,3 +22,8 @@ export const registrationBody = z.object({
   name: z.string({ error: 'Enter your name' }).trim().min(2, 'Enter your name (at least 2 characters)').max(100, 'Use at most 100 characters'),
   email: z.email('Enter a valid email address').toLowerCase()
 });
+
+// Input of the MCP tool. An assistant knows the event by its name ("Backend Bootcamp") more often than by its id.
+export const registerToolInput = registrationBody.extend({
+  event: z.union([z.number().int().positive(), z.string().trim().min(1)], { error: 'Give the event id or (part of) its title' })
+});

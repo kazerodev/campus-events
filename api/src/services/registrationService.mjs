@@ -1,6 +1,6 @@
 import { conflict, notFound } from '../errors/AppError.mjs';
 
-export function createRegistrationService({ events, registrations, cache, mailer, logger }) {
+export function createRegistrationService({ events, registrations, cache, mailer, logger, bus }) {
   let queue = Promise.resolve();
 
   // Two people must not get the last seat at the same time, so registrations run one by one.
@@ -39,6 +39,8 @@ export function createRegistrationService({ events, registrations, cache, mailer
     const registration = await registrations.create({ eventId, name, email });
     cache.clear();
     logger.info('new registration', { eventId, registrationId: registration.id });
+    // Every browser sees this, so only the event goes in, never who registered.
+    bus.publish('registration.created', { eventId: event.id, eventTitle: event.title });
 
     sendConfirmation(event, registration);
     return registration;

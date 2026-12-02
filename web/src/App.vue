@@ -1,5 +1,6 @@
 <script setup>
 import { RouterLink, RouterView } from 'vue-router';
+import ToastStack from './components/ToastStack.vue';
 </script>
 
 <template>
@@ -14,4 +15,5 @@ import { RouterLink, RouterView } from 'vue-router';
   <main class="page">
     <RouterView />
   </main>
+  <ToastStack />
 </template>

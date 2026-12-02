@@ -5,15 +5,20 @@ import { createMemoryCache } from './cache/memoryCache.mjs';
 import { config } from './config/env.mjs';
 import { createEventController } from './controllers/eventController.mjs';
 import { createHealthController } from './controllers/healthController.mjs';
+import { createMcpController } from './controllers/mcpController.mjs';
+import { createNotificationController } from './controllers/notificationController.mjs';
 import { createRegistrationController } from './controllers/registrationController.mjs';
 import { createStatsController } from './controllers/statsController.mjs';
 import { createMailer } from './mail/mailer.mjs';
+import { createTools } from './mcp/tools.mjs';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.mjs';
 import { requestLogger } from './middleware/requestLogger.mjs';
+import { createEventBus } from './notifications/eventBus.mjs';
 import { eventRepository } from './repositories/eventRepository.mjs';
 import { healthRepository } from './repositories/healthRepository.mjs';
 import { registrationRepository } from './repositories/registrationRepository.mjs';
 import { apiRoutes } from './routes/index.mjs';
+import { createAssistantService } from './services/assistantService.mjs';
 import { createEventService } from './services/eventService.mjs';
 import { createHealthService } from './services/healthService.mjs';
 import { createRegistrationService } from './services/registrationService.mjs';
@@ -33,15 +38,23 @@ function serveFrontend(app) {
 
 export function createApp({
   mailer = createMailer({ smtpUrl: config.smtpUrl, from: config.mailFrom }),
-  cache = createMemoryCache({ ttlSeconds: config.cacheTtlSeconds })
+  cache = createMemoryCache({ ttlSeconds: config.cacheTtlSeconds }),
+  bus = createEventBus()
 } = {}) {
-  const deps = { events: eventRepository, registrations: registrationRepository, cache, mailer, logger };
+  const deps = { events: eventRepository, registrations: registrationRepository, cache, mailer, logger, bus };
+
+  // The REST API and the MCP tools share these instances, so they share the cache and the registration queue.
+  const eventService = createEventService(deps);
+  const registrationService = createRegistrationService(deps);
+  const assistantService = createAssistantService({ eventService, registrationService });
 
   const controllers = {
     health: createHealthController(createHealthService({ health: healthRepository })),
-    events: createEventController(createEventService(deps)),
-    registrations: createRegistrationController(createRegistrationService(deps)),
-    stats: createStatsController(createStatsService(deps))
+    events: createEventController(eventService),
+    registrations: createRegistrationController(registrationService),
+    stats: createStatsController(createStatsService(deps)),
+    notifications: createNotificationController(bus),
+    mcp: createMcpController(createTools(assistantService))
   };
 
   const app = express();

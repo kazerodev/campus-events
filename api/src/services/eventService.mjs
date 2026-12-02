@@ -1,6 +1,6 @@
 import { conflict, notFound } from '../errors/AppError.mjs';
 
-export function createEventService({ events, registrations, cache }) {
+export function createEventService({ events, registrations, cache, bus }) {
   return {
     list() {
       return cache.getOrSet('events', () => events.findAll());
@@ -18,6 +18,7 @@ export function createEventService({ events, registrations, cache }) {
     async create(data) {
       const event = await events.create(data);
       cache.clear();
+      bus.publish('event.created', { id: event.id, title: event.title });
       return event;
     },
 

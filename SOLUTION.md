@@ -75,3 +75,76 @@ Problems I had while deploying:
   How to serve the Vue build from Express without breaking the `/api` routes.
 - https://stackoverflow.com/questions/78067630/error-cannot-find-module-rollup-rollup-linux-x64-gnu-on-docker-container
   Explained why the build failed on the server.
+
+# Week 4: MCP server and live notifications
+
+## 1. MCP server
+
+An AI assistant (Claude Desktop, Claude Code, MCP Inspector...) can connect to `https://<domain>/api/mcp` and use three tools:
+
+| Tool | Question it answers |
+|---|---|
+| `list_upcoming_events` | "Get me all upcoming events" (soonest first) |
+| `list_past_events` | "Get me all past events" (most recent first) |
+| `register_for_event` | "Register me with x person at event yyy": `{ event, name, email }`, where `event` is the id or (part of) the title |
+
+How it works:
+
+- MCP is JSON-RPC 2.0. The assistant sends `initialize`, then `tools/list` to see the tools, then `tools/call` to use one.
+- I used the "Streamable HTTP" transport without sessions: every request is one POST and the answer is plain JSON. The tools answer right away, so the server never needs to push messages to the AI. That is why `GET /api/mcp` returns `405`, which the spec allows.
+- I wrote the JSON-RPC part myself (`controllers/mcpController.mjs`, about 70 lines) instead of adding `@modelcontextprotocol/sdk`. The project rules say no new dependencies without asking, and like this I can explain every line. I tested it with the official SDK client and it connects, lists the tools and calls them without problems.
+- `services/assistantService.mjs` uses the same `eventService` and `registrationService` instances as the REST API. So the same rules apply (event full, already registered, one registration at a time), the cache is cleared and the browsers get a toast.
+- `mcp/tools.mjs` has the tool list. The `description` is written for the AI, because that is what it reads to choose a tool. The input schema comes from zod (`z.toJSONSchema`), so the validation and the schema the AI sees can't be different.
+- Errors: when a tool fails because of the rules (event full, no event found, two events match the title) the answer is a normal result with `isError: true` and the message, so the AI can read it and ask the user. Only protocol mistakes (unknown method or tool) are JSON-RPC errors.
+- Looking up an event by title: an exact title wins, otherwise a part of the title. If more than one event matches, the tool asks for the id instead of guessing, because registering someone for the wrong event is worse than one more question.
+- "Register me with x person" can mean two people. The tool registers one person and the description tells the AI to call it once per person, so every person gets their own checks (email, seats).
+
+Not done: there is no login on the MCP endpoint, just like the REST API. With authentication (part 6) the AI would get a token and "me" would be the logged in user.
+
+## 2. Toasts for new events and registrations
+
+- The services publish what happened on an event bus (`notifications/eventBus.mjs`, a Node `EventEmitter`): `event.created` and `registration.created`. They don't know about HTTP.
+- `GET /api/notifications` is a Server-Sent Events stream. Every open browser keeps one connection open and the controller writes one message per event to every connection. So every browser gets exactly one toast per registration.
+- I chose SSE and not WebSockets because the messages only go from the server to the browser. SSE is plain HTTP, needs no extra library on both sides, and `EventSource` reconnects by itself after a redeploy or when a laptop wakes up.
+- Privacy: the registration message only has `eventId` and `eventTitle`. The name and email are never put in the message, so they can't leak, even in the network tab. A test checks this.
+- The message is only sent after the registration is saved. A refused registration (full, already registered) sends nothing.
+- Hostinger runs the app behind a proxy. Proxies can buffer a stream or close a connection that looks idle, so the stream sends `X-Accel-Buffering: no`, `Cache-Control: no-transform` and a comment line every 25 seconds.
+- Frontend: `web/src/api/notifications.js` opens the `EventSource` (components never talk to the API directly), `ToastStack.vue` shows the toasts for 6 seconds with a link to the event and a close button. `aria-live="polite"` makes a screen reader read them. On a phone they use the full width at the bottom.
+- This works because the app runs as one process, the same reason as the memory cache. With more servers the bus would need Redis pub/sub or RabbitMQ so every server hears every event.
+
+## Tests
+
+- `api/tests/integration/mcp.test.mjs`: initialize, notifications, tools/list, every tool, the error cases.
+- `api/tests/integration/notifications.test.mjs`: starts the app on a free port and opens real streams. Two "browsers" both get the new event, a registration gives exactly one message without name or email, a registration through MCP also notifies.
+- `web/tests/ToastStack.test.js`: fake `EventSource`, checks the texts, the link, closing and hiding after 6 seconds.
+
+## How to try the MCP server
+
+With the MCP Inspector: `npx @modelcontextprotocol/inspector`, transport "Streamable HTTP", URL `https://<domain>/api/mcp`.
+
+In Claude Desktop (`claude_desktop_config.json`):
+
+```json
+{
+  "mcpServers": {
+    "campus-events": {
+      "command": "npx",
+      "args": ["mcp-remote", "https://<domain>/api/mcp"]
+    }
+  }
+}
+```
+
+With curl:
+
+```bash
+curl -X POST https://<domain>/api/mcp -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_upcoming_events","arguments":{}}}'
+```
+
+## Sources
+
+- https://modelcontextprotocol.io/specification/2025-06-18/basic/transports (Streamable HTTP, when to answer 202 and 405)
+- https://modelcontextprotocol.io/specification/2025-06-18/server/tools (tools/list, tools/call, isError)
+- https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events/Using_server-sent_events
+- https://stackoverflow.com/questions/13672743/eventsource-server-sent-events-through-nginx (why a proxy needs `X-Accel-Buffering: no`)

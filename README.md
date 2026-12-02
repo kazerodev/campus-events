@@ -86,6 +86,8 @@ and they must still pass after it, without changing them.
 | GET / PATCH / DELETE | `/api/events/:id` | One event (incl. `registered`, `spotsLeft`) |
 | GET / POST | `/api/events/:id/registrations` | List / register `{ name, email }` |
 | GET | `/api/stats` | Occupancy per event |
+| GET | `/api/notifications` | Live messages (Server-Sent Events) for the toasts |
+| POST | `/api/mcp` | MCP server for AI assistants (see `SOLUTION.md`, week 4) |
 
 Errors always have this shape: `{ "error": { "code", "message", "details?" } }`.
 
